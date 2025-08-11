@@ -29,6 +29,7 @@ import {
 import { getDevPrice } from "./utils/uniswapPrice";
 
 const token: string | undefined = process.env.DISCORD_TOKEN;
+const GUILD_ID = "1404398832317497475";
 
 // Check if the token is set
 if (!token) {
@@ -44,6 +45,12 @@ if (!token) {
 
 // Define command data
 const commandsData: ApplicationCommandDataResolvable[] = [
+  new SlashCommandBuilder()
+    .setName("price-cg")
+    .setDescription(
+      "Fetches and displays the current DEV token price from CoinGecko."
+    )
+    .toJSON(),
   new SlashCommandBuilder()
     .setName("ping")
     .setDescription("Replies with Pong!")
@@ -192,6 +199,27 @@ async function handleInteractionCommands(
         "Sorry, couldn't fetch the token price right now. Please try again later."
       );
     }
+  }
+  //Fetch data from CoinGecko
+  else if (commandName === "price-cg") {
+    const tokenId = "scout-protocol-token";
+    try {
+      const tokenData = await fetchTokenPrice(tokenId);
+      if (tokenData && typeof tokenData.usd === "number") {
+        await interaction.reply(
+          `**DEV Token Price (CoinGecko):** $${tokenData.usd.toFixed(5)}`
+        );
+      } else {
+        await interaction.reply(
+          "Sorry, couldn't fetch the price from CoinGecko right now. Please try again later."
+        );
+      }
+    } catch (error) {
+      logger.error("Error fetching DEV price from CoinGecko", error);
+      await interaction.reply(
+        "Sorry, there was an error fetching the price. Please try again later."
+      );
+    }
   } else if (commandName === "create-price-alert") {
     await handleCreatePriceAlert(interaction);
   } else if (commandName === "list-alerts") {
@@ -228,7 +256,7 @@ async function main(): Promise<void> {
     // The REST get operation returns an array of unknown and needs to be cast.
     // We are interested in objects that have at least an id and a name.
     const existingCommands = (await rest.get(
-      Routes.applicationCommands(client.user.id)
+      Routes.applicationGuildCommands(client.user.id, GUILD_ID)
     )) as { id: string; name: string }[];
 
     // Commands to delete
@@ -240,8 +268,20 @@ async function main(): Promise<void> {
     );
 
     for (const command of commandsToDelete) {
-      await rest.delete(Routes.applicationCommand(client.user.id, command.id));
-      logger.info("Deleted unused command", { command: command.name });
+      try {
+        await rest.delete(
+          Routes.applicationCommand(client.user.id, command.id)
+        );
+        logger.info("Deleted unused command", { command: command.name });
+      } catch (error: any) {
+        if (error.code === 10063) {
+          logger.warn(
+            `Command ${command.name} already deleted or doesn't exist, skipping`
+          );
+        } else {
+          logger.error("Failed to delete command", error);
+        }
+      }
     }
 
     // Commands to create/update (simplified: just create new ones)
@@ -254,7 +294,7 @@ async function main(): Promise<void> {
     if (newCommandsToRegister.length > 0) {
       logger.info("Registering new slash commands...");
       await rest.put(
-        Routes.applicationCommands(client.user.id),
+        Routes.applicationGuildCommands(client.user.id, GUILD_ID),
         { body: commandsData } // We can send all commandsData; Discord API handles updates/creations.
         // Or, send only newCommandsToRegister for more granular control as in the example.
         // For simplicity here, sending all.
